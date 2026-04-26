@@ -9,6 +9,11 @@ from app.schemas import AdvertisementCreate, AdvertisementUpdate, AdvertisementR
 router = APIRouter()
 
 
+def validate_price_range(price_min: Optional[float], price_max: Optional[float]):
+    if price_min is not None and price_max is not None and price_min > price_max:
+        raise HTTPException(status_code=400, detail="price_min не может быть больше price_max")
+
+
 @router.post("/advertisement", response_model=AdvertisementResponse, status_code=201)
 async def create_advertisement(ad_data: AdvertisementCreate, db: AsyncSession = Depends(get_db)):
     try:
@@ -88,25 +93,31 @@ async def search_advertisements(
         price_min: Optional[float] = Query(None, ge=0),
         price_max: Optional[float] = Query(None, ge=0),
         author: Optional[str] = Query(None, min_length=1),
+        skip: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=100),
         db: AsyncSession = Depends(get_db)
 ):
+    validate_price_range(price_min, price_max)
     try:
         query = select(Advertisement)
 
         if title:
-            query = query.where(Advertisement.title.contains(title))
+            query = query.where(Advertisement.title.ilike(f"%{title}%"))
         if description:
-            query = query.where(Advertisement.description.contains(description))
-        if price_min:
+            query = query.where(Advertisement.description.ilike(f"%{description}%"))
+        if price_min is not None:
             query = query.where(Advertisement.price >= price_min)
-        if price_max:
+        if price_max is not None:
             query = query.where(Advertisement.price <= price_max)
         if author:
-            query = query.where(Advertisement.author.contains(author))
+            query = query.where(Advertisement.author.ilike(f"%{author}%"))
 
         query = query.order_by(Advertisement.created_at.desc())
+        query = query.offset(skip).limit(limit)
         result = await db.execute(query)
         ads = result.scalars().all()
         return ads
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=500, detail="Внутренняя ошибка сервера")
